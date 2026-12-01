@@ -706,7 +706,7 @@ function docWrap(inner) {
 <body>
   <p class="brand">The Away Edit</p>
   ${inner}
-  <p class="disclaimer">You own every booking in this plan. Recommendations are curated suggestions and may have changed - always verify venues, prices and availability before booking.</p>
+  <p class="disclaimer">This plan was drafted by AI, then checked against real flight and hotel prices and Google&#8217;s place listings where we could find them. AI can still get details wrong. You own every booking in this plan - always verify venues, prices and availability before booking.</p>
 </body></html>`
 }
 
@@ -966,7 +966,7 @@ async function handler(req, res) {
         <div class="ae-soft" style="font-size:13px;line-height:1.6;color:${G60};">Every day with times, descriptions and links, plus the full budget. Ready to print, or forward to whoever is coming.</div>
       </div>
 
-      <p class="ae-soft" style="font-family:${SANS};font-size:12px;line-height:1.7;color:${G60};margin:0 0 30px;">Every booking is yours to make. The Away Edit reserves nothing on your behalf, so check prices, opening hours and availability before you commit.</p>
+      <p class="ae-soft" style="font-family:${SANS};font-size:12px;line-height:1.7;color:${G60};margin:0 0 30px;">This plan was drafted by AI, then checked against real flight and hotel prices and Google&#8217;s place listings where we could find them. AI can still get details wrong. Every booking is yours to make, and The Away Edit reserves nothing on your behalf, so check venues, prices, opening hours and availability before you commit.</p>
 
       ${renderFooter()}
     </div>
@@ -1001,6 +1001,7 @@ async function handler(req, res) {
         ),
         "",
         "Your full trip is attached as a PDF.",
+        "This plan was drafted by AI, then checked against real flight and hotel prices and Google's place listings where we could find them. AI can still get details wrong, so check venues, prices, opening hours and availability before you book.",
         "You own every booking in this plan; The Away Edit books nothing on your behalf.",
     ]
         .filter((x) => x !== null)
