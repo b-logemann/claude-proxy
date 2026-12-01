@@ -22,6 +22,16 @@ async function handler(req, res) {
     if (!photo) {
       return res.status(404).json({ error: "No photo found" })
     }
+    // Dec 2026: Unsplash's API guidelines require triggering the photo's
+    // download_location whenever the app uses a photo (it counts as the
+    // photographer's download). Fire and forget: a failed ping must never
+    // cost the visitor their photo.
+    const dl = photo.links?.download_location
+    if (dl) {
+      fetch(dl, {
+        headers: { Authorization: `Client-ID ${process.env.UNSPLASH_ACCESS_KEY}` },
+      }).catch(() => {})
+    }
     res.status(200).json({
       url: photo.urls.regular,
       thumb: photo.urls.small,
@@ -33,5 +43,8 @@ async function handler(req, res) {
     res.status(500).json({ error: err.message })
   }
 }
+
+
+
 
 export default withGuard(handler, { prefix: "unsplash" })
