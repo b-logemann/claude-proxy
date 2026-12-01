@@ -323,10 +323,18 @@ export async function buildTripPdf(data) {
     }
 
     // ---- footer on every page ----
-    const foot =
-        "You own every booking in this plan - The Away Edit books nothing on your behalf. Verify venues, prices and availability before confirming."
+    // Dec 2026: says plainly that AI drafted the plan. Two short lines, so it
+    // stays at 6.5pt and clear of the page number and of the last content
+    // line (content stops at M + 20 = 70; the top footer line sits at 37).
+    const footLines = [
+        "Drafted by AI, then checked against real flight and hotel prices and Google\u2019s place listings where we could. AI can still get details wrong.",
+        "You own every booking in this plan - The Away Edit books nothing on your behalf. Verify venues, prices and availability before confirming.",
+    ]
     pages.forEach((p, i) => {
-        p.drawText(clean(foot), { x: M, y: 28, size: 6.5, font: sans, color: SOFT })
+        footLines.forEach((l, j) => {
+            const line = wrap(l, sans, 6.5, W - 2 * M - 40)[0] || ""
+            p.drawText(line, { x: M, y: 37 - j * 9, size: 6.5, font: sans, color: SOFT })
+        })
         const n = `${i + 1} / ${pages.length}`
         p.drawText(n, { x: W - M - sans.widthOfTextAtSize(n, 7), y: 28, size: 7, font: sans, color: SOFT })
     })
