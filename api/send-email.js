@@ -215,8 +215,11 @@ const AFFILIATE_PARAMS = new Set([
  *     { label, detail, address?, links: [{ text, url }] }
  *   ]}],
  *   budget: {
- *     rows:  [{ label, amount, note }],   // note e.g. "from your plan"
- *     total: { label, amount },
+ *     rows:  [{ label, amount, note, each?, group? }],   // note e.g. "from your plan"
+ *     total: { label, amount, each?, group? },
+ *     // Dec 2026, all optional: per person AND whole-group columns
+ *     people?: 2, columns?: { each: "Each person", group: "Both of you" },
+ *     budget?: { each, group, pct }, spare?: { label, each, group },
  *     footnote: "..."
  *   },
  *   checklist?: [{ category, items: ["..."] }],
@@ -489,12 +492,31 @@ function renderGlance(itin) {
         </div>`
 }
 
+// Dec 2026 (Bethany): per person vs the whole group was ambiguous ("Total per
+// person - $6,532 for 2"). A client that sends `columns.group` gets two
+// labelled columns everywhere; an older client gets the old single column.
+// "1 travelers" read as a typo.
+function travelers(n) {
+    const s = str(n, 20)
+    return `${s} traveler${s.trim() === "1" ? "" : "s"}`
+}
+
+function budgetCols(budget) {
+    const cols = (budget && budget.columns) || {}
+    const group = str(cols.group, 40)
+    const rows = arr(budget && budget.rows, MAX_ROWS)
+    const two = !!group && rows.some((r) => str(r && r.group, 40))
+    return { two, each: str(cols.each, 40) || (two ? "Each person" : "Per person"), group }
+}
+
 function renderBudget(budget) {
     const rows = arr(budget && budget.rows, MAX_ROWS)
     if (!rows.length) return ""
 
     const noteStyle = `font-size:9px;letter-spacing:.08em;text-transform:uppercase;color:${G50};`
 
+    const c = budgetCols(budget)
+    const eachOf = (r) => esc(str(r && (r.each || r.amount), 40))
     const body = rows
         .map((r) => {
             const label = esc(str(r.label, MAX_SHORT))
@@ -502,7 +524,8 @@ function renderBudget(budget) {
             const note = esc(str(r.note, 60))
             return `<tr>
                 <td style="${cell}">${label}${note ? ` <span style="${noteStyle}">${note}</span>` : ""}</td>
-                <td style="${cell}text-align:right;">${esc(str(r.amount, 40))}</td>
+                <td style="${cell}text-align:right;">${eachOf(r)}</td>
+                ${c.two ? `<td style="${cell}text-align:right;padding-left:14px;">${esc(str(r.group, 40))}</td>` : ""}
             </tr>`
         })
         .filter(Boolean)
@@ -511,11 +534,22 @@ function renderBudget(budget) {
     if (!body) return ""
 
     const t = budget && budget.total
+    const tdT = `padding:11px 0;font-weight:700;border-top:2px solid ${GREEN};`
+    const sp = budget && budget.spare
+    const spRow =
+        sp && str(sp.label, 80) && str(sp.each, 40)
+            ? `<tr>
+               <td style="padding:8px 0;color:${G60};">${esc(str(sp.label, 80))}</td>
+               <td style="padding:8px 0;text-align:right;color:${G60};">${esc(str(sp.each, 40))}</td>
+               ${c.two ? `<td style="padding:8px 0 8px 14px;text-align:right;color:${G60};">${esc(str(sp.group, 40))}</td>` : ""}
+           </tr>`
+            : ""
     const foot = t
         ? `<tfoot><tr>
-               <td style="padding:11px 0;font-weight:700;border-top:2px solid ${GREEN};">${esc(str(t.label, MAX_SHORT)) || "Total"}</td>
-               <td style="padding:11px 0;font-weight:700;text-align:right;border-top:2px solid ${GREEN};">${esc(str(t.amount, 40))}</td>
-           </tr></tfoot>`
+               <td style="${tdT}">${c.two ? "Trip total" : esc(str(t.label, MAX_SHORT)) || "Total"}</td>
+               <td style="${tdT}text-align:right;">${eachOf(t)}</td>
+               ${c.two ? `<td style="${tdT}text-align:right;padding-left:14px;">${esc(str(t.group, 40))}</td>` : ""}
+           </tr>${spRow}</tfoot>`
         : ""
 
     const footnote = esc(str(budget && budget.footnote, MAX_LONG))
@@ -523,7 +557,8 @@ function renderBudget(budget) {
     return `<table role="presentation" width="100%" style="border-collapse:collapse;font-family:${SANS};font-size:14px;color:${GREEN};">
         <thead><tr>
             <th style="text-align:left;padding:7px 0;font-size:10px;letter-spacing:.1em;text-transform:uppercase;border-bottom:1px solid ${RULE};">Category</th>
-            <th style="text-align:right;padding:7px 0;font-size:10px;letter-spacing:.1em;text-transform:uppercase;border-bottom:1px solid ${RULE};">Estimated</th>
+            <th style="text-align:right;padding:7px 0;font-size:10px;letter-spacing:.1em;text-transform:uppercase;border-bottom:1px solid ${RULE};">${esc(c.each)}</th>
+            ${c.two ? `<th style="text-align:right;padding:7px 0 7px 14px;font-size:10px;letter-spacing:.1em;text-transform:uppercase;border-bottom:1px solid ${RULE};">${esc(c.group)}</th>` : ""}
         </tr></thead>
         <tbody>${body}</tbody>
         ${foot}
@@ -552,6 +587,33 @@ function renderHeadline(budget, trip) {
     if (!amount) return ""
     const label = esc(str(t && t.label, MAX_SHORT)) || "Estimated total"
     const per = str(trip && trip.budgetPerPerson, 30)
+    // Dec 2026: on a group trip, say plainly what is per person and what is
+    // for everyone. Older clients (no columns.group) keep the old block.
+    const c = budgetCols(budget)
+    const bud = budget && budget.budget
+    if (c.two && t) {
+        const groupAmt = esc(str(t.group, 40))
+        const budEach = esc(str(bud && bud.each, 40)) || esc(moneyish(per))
+        const budGroup = esc(str(bud && bud.group, 40))
+        const pct = Number(bud && bud.pct)
+        const lbl = `font-family:${SANS};font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:${G55};margin-bottom:6px;`
+        const num = `font-family:${SERIF};font-size:32px;font-weight:300;color:${GREEN};line-height:1;`
+        const sub = `font-family:${SANS};font-size:12px;color:${G60};margin-top:6px;`
+        return `<div class="ae-wash" style="background:${WASH};padding:24px 24px;text-align:center;">
+        <table role="presentation" width="100%" style="border-collapse:collapse;"><tr>
+            <td valign="top" width="50%" style="padding:0 8px;">
+                <div class="ae-soft" style="${lbl}">${esc(c.each)}</div>
+                <div class="ae-ink" style="${num}">${amount}</div>
+                ${budEach ? `<div class="ae-soft" style="${sub}">of a ${budEach} budget</div>` : ""}
+            </td>
+            <td valign="top" width="50%" style="padding:0 8px;">
+                <div class="ae-soft" style="${lbl}">${esc(c.group)}</div>
+                <div class="ae-ink" style="${num}">${groupAmt}</div>
+                ${budGroup ? `<div class="ae-soft" style="${sub}">of a ${budGroup} budget${isFinite(pct) && pct > 0 ? ` &middot; ${pct}%` : ""}</div>` : ""}
+            </td>
+        </tr></table>
+    </div>`
+    }
 
     return `<div class="ae-wash" style="background:${WASH};padding:28px 40px;text-align:center;">
         <div class="ae-soft" style="font-family:${SANS};font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:${G55};margin-bottom:8px;">${label}</div>
@@ -682,7 +744,7 @@ async function handler(req, res) {
     const metaLine = [
         /^no occasion$/i.test(str(trip.tripType)) ? "" : str(trip.tripType),
         trip.tripLength ? `${str(trip.tripLength, 20)} nights` : "",
-        trip.numberOfPeople ? `${str(trip.numberOfPeople, 20)} travelers` : "",
+        trip.numberOfPeople ? travelers(trip.numberOfPeople) : "",
     ]
         .filter(Boolean)
         .map(esc)
@@ -749,24 +811,52 @@ async function handler(req, res) {
         const firstLabel = first ? str(arr(first.items, 1)[0] && arr(first.items, 1)[0].label, MAX_SHORT) : ""
         const t = body.budget && body.budget.total
         const per = str(trip.budgetPerPerson, 30)
+        const bc = budgetCols(body.budget)
+        const bb = body.budget && body.budget.budget
+        const sp = body.budget && body.budget.spare
+        // Dec 2026: the masthead number says per person, and on a group
+        // trip the line under it gives the group total and group budget.
+        const headLabel = bc.two
+            ? `per person \u00b7 ${str(t && t.group, 40)} for ${bc.group.replace(/^(Both|All)/, (m) => m.toLowerCase())}`
+            : bc.each === "Your trip"
+              ? "for your trip"
+              : str(t && t.label, MAX_SHORT)
+        const budgetLine = bc.two && bb && str(bb.each, 40)
+            ? `Your budget: ${str(bb.each, 40)} per person${str(bb.group, 40) ? ` (${str(bb.group, 40)} together)` : ""}${Number(bb.pct) > 0 ? ` \u00b7 ${Math.round(Number(bb.pct))}% used` : ""}`
+            : per
+              ? `Your budget was ${moneyish(per)} per person`
+              : ""
         const pdf = await buildTripPdf({
             title,
             subtitle,
             meta: [
                 str(trip.tripType),
-                trip.numberOfPeople ? `${str(trip.numberOfPeople, 20)} travelers` : "",
+                trip.numberOfPeople ? travelers(trip.numberOfPeople) : "",
             ].filter(Boolean).join(" \u00b7 "),
-            total: t ? { label: str(t.label, MAX_SHORT), amount: str(t.amount, 40) } : null,
-            budgetLine: per ? `Your budget was ${moneyish(per)} per person` : "",
+            total: t ? { label: headLabel, amount: str(t.each || t.amount, 40) } : null,
+            budgetLine,
             bookFirst: firstLabel,
             budget: body.budget
                 ? {
                       rows: arr(body.budget.rows, MAX_ROWS).map((r) => ({
                           label: str(r && r.label, MAX_SHORT),
                           amount: str(r && r.amount, 40),
+                          each: str(r && r.each, 40),
+                          group: bc.two ? str(r && r.group, 40) : "",
                           note: str(r && r.note, 60),
                       })),
-                      total: t ? { label: str(t.label, MAX_SHORT), amount: str(t.amount, 40) } : null,
+                      columns: { each: bc.each, group: bc.two ? bc.group : "" },
+                      spare: sp
+                          ? { label: str(sp.label, 80), each: str(sp.each, 40), group: bc.two ? str(sp.group, 40) : "" }
+                          : null,
+                      total: t
+                          ? {
+                                label: str(t.label, MAX_SHORT),
+                                amount: str(t.amount, 40),
+                                each: str(t.each, 40),
+                                group: bc.two ? str(t.group, 40) : "",
+                            }
+                          : null,
                       footnote: str(body.budget.footnote, MAX_LONG),
                   }
                 : null,
