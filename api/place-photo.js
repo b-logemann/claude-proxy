@@ -23,7 +23,7 @@ import { withGuard } from "./_guard.js"
 import { meter } from "./_meter.js"
 
 const KEY = process.env.GOOGLE_PLACES_API_KEY
-const cache = new Map() // query -> { url: string|null, ts: number }
+const cache = new Map() // query -> { url: string|null, credits: [], ts: number }
 const TTL = 1000 * 60 * 60 * 24 // 24h
 
 // Never the photo for a venue: these are what sits next to it.
@@ -189,8 +189,33 @@ function pickPhoto(place) {
     return best
 }
 
+// Dec 2026: Google's Places policies require showing a photo's
+// authorAttributions wherever the photo is shown. They already arrive with the
+// photo list (no extra field, no extra billing), so they are kept here and
+// returned as JSON when the client asks with ?meta=1:
+//   { url, credits: [{ name, uri }] }
+// The plain <img src> path is unchanged.
+function creditsOf(photo) {
+    const list = Array.isArray(photo?.authorAttributions) ? photo.authorAttributions : []
+    return list
+        .slice(0, 3)
+        .map((a) => {
+            const name = String(a?.displayName || "").slice(0, 80)
+            let uri = ""
+            try {
+                const raw = String(a?.uri || "")
+                // Places (New) gives these protocol-relative: "//maps.google.com/maps/contrib/...".
+                const u = new URL(raw.startsWith("//") ? "https:" + raw : raw)
+                if (u.protocol === "https:" || u.protocol === "http:") uri = u.toString().replace(/^http:/, "https:")
+            } catch {}
+            return name ? { name, uri } : null
+        })
+        .filter(Boolean)
+}
+
 async function handler(req, res) {
     const query = (req.query.query || "").toString().trim()
+    const wantMeta = String(req.query.meta || "") === "1"
     if (!query) {
         res.statusCode = 400
         return res.end("missing query")
@@ -199,6 +224,12 @@ async function handler(req, res) {
     const send404 = () => {
         res.statusCode = 404
         return res.end()
+    }
+    const sendMeta = (url, credits) => {
+        res.statusCode = url ? 200 : 404
+        res.setHeader("Content-Type", "application/json")
+        res.setHeader("Cache-Control", "public, max-age=86400")
+        return res.end(JSON.stringify({ url: url || null, credits: credits || [] }))
     }
     const redirect = (url) => {
         res.statusCode = 302
@@ -209,6 +240,7 @@ async function handler(req, res) {
 
     const hit = cache.get(query)
     if (hit && Date.now() - hit.ts < TTL) {
+        if (wantMeta) return sendMeta(hit.url, hit.credits)
         return hit.url ? redirect(hit.url) : send404()
     }
 
@@ -236,12 +268,14 @@ async function handler(req, res) {
         }
         const places = Array.isArray(searchData?.places) ? searchData.places : []
         const place = pickPlace(pq.text, places)
-        const photoName = pickPhoto(place)?.name
+        const photo = pickPhoto(place)
+        const photoName = photo?.name
         if (!photoName) {
             await meter({ places_text_pro: 1 })
-            cache.set(query, { url: null, ts: Date.now() })
-            return send404()
+            cache.set(query, { url: null, credits: [], ts: Date.now() })
+            return wantMeta ? sendMeta(null, []) : send404()
         }
+        const credits = creditsOf(photo)
 
         // 2) Resolve the photo to a key-free URL (skipHttpRedirect → JSON).
         const mediaRes = await fetch(
@@ -250,7 +284,8 @@ async function handler(req, res) {
         const mediaData = await mediaRes.json()
         const url = mediaData?.photoUri || null
         await meter({ places_text_pro: 1, places_photo: 1, "err:places_photo": url ? 0 : 1 })
-        cache.set(query, { url, ts: Date.now() })
+        cache.set(query, { url, credits, ts: Date.now() })
+        if (wantMeta) return sendMeta(url, credits)
         return url ? redirect(url) : send404()
     } catch {
         await meter({ "err:places_photo": 1 })
