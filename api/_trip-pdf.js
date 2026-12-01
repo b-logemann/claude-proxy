@@ -98,7 +98,10 @@ function addLink(doc, page, x, y, w, h, url) {
  *   title, subtitle, meta,                 // strings
  *   total: { label, amount }, budgetLine,  // strings
  *   bookFirst: "Flights . Hotel . ...",    // string or ""
- *   budget: { rows: [{ label, amount, note }], total: { label, amount },
+ *   budget: { rows: [{ label, amount, note, each?, group? }],
+ *             total: { label, amount, each?, group? },
+ *             columns?: { each, group },   // Dec 2026: column names; group ""
+ *             spare?: { label, each, group }, // outside the total
  *             footnote },                  // the full breakdown, at the end
  *   days: [{ title, slots: [{ time, title, detail, cost, area, booked,
  *                             url, linkText }] }]   // url already checked
@@ -165,6 +168,8 @@ export async function buildTripPdf(data) {
 
     // ---- the number ----
     if (data.total && data.total.amount) {
+        // Dec 2026: the label says "per person" and, on a group trip, the
+        // budget line carries the group figures, so nothing is ambiguous.
         const boxH = data.budgetLine ? 54 : 42
         page.drawRectangle({ x: M, y: y - boxH + 12, width: W - 2 * M, height: boxH, color: WASH })
         y -= 6
@@ -253,39 +258,63 @@ export async function buildTripPdf(data) {
         y -= 10
     }
 
-    // ---- the full budget breakdown (Nov 2026) ----
+    // ---- the full budget breakdown (Nov 2026; two columns Dec 2026) ----
+    // A group trip shows "Each person" and the whole group ("Both of you",
+    // "All 4 of you") side by side, so no number has to be converted in
+    // anyone's head. A solo trip, or an older client that sends only
+    // `amount`, gets the single column it always had.
     const b = data.budget
     const brows = ((b && b.rows) || []).filter((r) => clean(r && r.label))
     if (brows.length) {
-        const amtW = 90
+        const colW = 96
+        const cols = (b && b.columns) || {}
+        const two = !!clean(cols.group) && brows.some((r) => clean(r.group))
+        const eachOf = (r) => clean(r && (r.each || r.amount))
+        const spare = b.spare && clean(b.spare.label) && clean(b.spare.each) ? b.spare : null
         const foot = b.footnote ? wrap(b.footnote, sans, 8.5, W - 2 * M) : []
-        const blockH = 40 + brows.length * 20 + (b.total ? 30 : 0) + foot.length * 11 + 10
+        const blockH =
+            40 + brows.length * 20 + (b.total ? 30 : 0) + (spare ? 20 : 0) + foot.length * 11 + 10
         ensure(blockH)
         y -= 6
         page.drawLine({ start: { x: M, y: y + 10 }, end: { x: W - M, y: y + 10 }, thickness: 0.8, color: RULE })
         y -= 6
         text("THE BUDGET", M, 8.5, bold, GREEN)
-        const head = "PER PERSON"
-        page.drawText(head, { x: W - M - bold.widthOfTextAtSize(head, 7), y, size: 7, font: bold, color: SOFT })
-        y -= 20
-        const right = (t, size, font, color) => {
+        // Right edges of the two number columns.
+        const xGroup = W - M
+        const xEach = two ? W - M - colW : W - M
+        const at = (t, xr, size, font, color) => {
             const s2 = clean(t)
-            page.drawText(s2, { x: W - M - font.widthOfTextAtSize(s2, size), y, size, font, color })
+            if (!s2) return
+            page.drawText(s2, { x: xr - font.widthOfTextAtSize(s2, size), y, size, font, color })
         }
+        at(caps(cols.each || "Per person"), xEach, 7, bold, SOFT)
+        if (two) at(caps(cols.group), xGroup, 7, bold, SOFT)
+        y -= 20
+        const labelW = (two ? xEach - colW : xEach - 90) - M
         brows.forEach((r) => {
-            const lw = text(r.label, M, 10, sans, GREEN)
-            if (clean(r.note)) text(caps(r.note), M + lw + 8, 6.5, bold, SOFT)
-            right(r.amount, 10, sans, GREEN)
+            const lab = wrap(r.label, sans, 10, labelW)[0] || ""
+            const lw = text(lab, M, 10, sans, GREEN)
+            if (clean(r.note) && M + lw + 8 + bold.widthOfTextAtSize(caps(r.note), 6.5) < M + labelW)
+                text(caps(r.note), M + lw + 8, 6.5, bold, SOFT)
+            at(eachOf(r), xEach, 10, sans, GREEN)
+            if (two) at(r.group, xGroup, 10, sans, GREEN)
             page.drawLine({ start: { x: M, y: y - 6 }, end: { x: W - M, y: y - 6 }, thickness: 0.4, color: RULE })
             y -= 20
         })
-        if (b.total && clean(b.total.amount)) {
+        if (b.total && eachOf(b.total)) {
             page.drawLine({ start: { x: M, y: y + 12 }, end: { x: W - M, y: y + 12 }, thickness: 1.4, color: GREEN })
             y -= 4
-            const tl = wrap(b.total.label || "Total", bold, 10.5, W - 2 * M - amtW)[0] || "Total"
+            const tl = wrap(two ? "Trip total" : b.total.label || "Total", bold, 10.5, labelW)[0] || "Total"
             text(tl, M, 10.5, bold, GREEN)
-            right(b.total.amount, 12, bold, GREEN)
+            at(eachOf(b.total), xEach, 12, bold, GREEN)
+            if (two) at(b.total.group, xGroup, 12, bold, GREEN)
             y -= 22
+        }
+        if (spare) {
+            text(spare.label, M, 9.5, sans, SOFT)
+            at(spare.each, xEach, 9.5, sans, SOFT)
+            if (two) at(spare.group, xGroup, 9.5, sans, SOFT)
+            y -= 20
         }
         foot.forEach((l) => {
             text(l, M, 8.5, sans, SOFT)
